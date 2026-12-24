@@ -36,7 +36,7 @@ function AboutPage() {
                         历史剪贴板管理器
                     </Descriptions.Item>
                     <Descriptions.Item label="版本号">
-                        <Tag color="blue">v2.0.0</Tag>
+                        <Tag color="blue">v2.1.0</Tag>
                     </Descriptions.Item>
                     <Descriptions.Item label="更新日期">
                         2026-08-26
@@ -139,7 +139,7 @@ function AboutPage() {
                             color: "blue",
                             children: (
                                 <div>
-                                    <Tag color="blue">v2.0.0</Tag>
+                                    <Tag color="blue">v2.1.0</Tag>
                                     <span style={{ color: "#999", marginLeft: 8 }}>
                                         2026-08-26
                                     </span>

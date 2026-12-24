@@ -3,16 +3,14 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 
-// C 兼容记录结构
+// C 兼容瘦身记录结构
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct FFIRecord {
+pub struct FFISlimRecord {
     pub id: i64,
     pub record_type: i32,
-    pub content: [u8; 10001],
-    pub preview: [u8; 101],
-    pub file_path: [u8; 512],
-    pub timestamp: i64,
+    pub preview: [u8; 401],
+    pub timestamp_ms: i64,
     pub is_pinned: bool,
 }
 
@@ -29,14 +27,55 @@ pub struct FFISettings {
 extern "C" {
     fn FfiInitialize(root_dir_utf8: *const c_char) -> bool;
     fn FfiShutdown();
-    fn FfiGetRecords(out_records: *mut FFIRecord, max_count: i32) -> i32;
-    fn FfiCopyToClipboard(text_utf8: *const c_char) -> bool;
+    fn FfiGetRevision() -> i64;
+    fn FfiGetRecords(out_records: *mut FFISlimRecord, max_count: i32) -> i32;
+    fn FfiSearchRecords(
+        keyword_utf8: *const c_char,
+        out_records: *mut FFISlimRecord,
+        max_count: i32,
+    ) -> i32;
+    fn FfiGetRecordContent(id: i64) -> *mut c_char;
+    fn FfiFreeString(ptr: *mut c_char);
     fn FfiDeleteRecord(id: i64) -> bool;
     fn FfiTogglePin(id: i64) -> bool;
     fn FfiBatchDelete(ids: *const i64, count: i32) -> i32;
     fn FfiClearAll();
     fn FfiGetSettings(settings: *mut FFISettings);
     fn FfiSaveSettings(settings: *const FFISettings);
+}
+
+fn make_buffer() -> Vec<FFISlimRecord> {
+    vec![
+        FFISlimRecord {
+            id: 0,
+            record_type: 0,
+            preview: [0u8; 401],
+            timestamp_ms: 0,
+            is_pinned: false,
+        };
+        10000
+    ]
+}
+
+fn slim_to_record(r: &FFISlimRecord) -> crate::commands::ClipRecord {
+    let preview = CStr::from_bytes_until_nul(&r.preview)
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    crate::commands::ClipRecord {
+        id: r.id,
+        record_type: if r.record_type == 0 {
+            "text"
+        } else {
+            "image"
+        }
+        .to_string(),
+        preview,
+        timestamp: chrono::DateTime::from_timestamp_millis(r.timestamp_ms)
+            .unwrap_or_else(|| chrono::Utc::now())
+            .to_rfc3339(),
+        is_pinned: r.is_pinned,
+    }
 }
 
 // 初始化
@@ -50,61 +89,43 @@ pub fn shutdown() {
     unsafe { FfiShutdown(); }
 }
 
-// 复制文本到剪贴板
-pub fn copy_to_clipboard(text: &str) -> bool {
-    let c_str = CString::new(text).unwrap_or_default();
-    unsafe { FfiCopyToClipboard(c_str.as_ptr()) }
+// 获取修订号
+pub fn get_revision() -> i64 {
+    unsafe { FfiGetRevision() }
 }
 
 // 获取所有记录
-
 pub fn get_records() -> Vec<crate::commands::ClipRecord> {
-    let mut buffer = vec![FFIRecord {
-        id: 0,
-        record_type: 0,
-        content: [0u8; 10001],
-        preview: [0u8; 101],
-        file_path: [0u8; 512],
-        timestamp: 0,
-        is_pinned: false,
-    }; 2000];
+    let mut buffer = make_buffer();
+    let count = unsafe { FfiGetRecords(buffer.as_mut_ptr(), 10000) };
+    buffer[..count as usize]
+        .iter()
+        .map(slim_to_record)
+        .collect()
+}
 
-    let count = unsafe { FfiGetRecords(buffer.as_mut_ptr(), 2000) };
+// 按关键字搜索记录
+pub fn search_records(keyword: &str) -> Vec<crate::commands::ClipRecord> {
+    let c_str = CString::new(keyword).unwrap_or_default();
+    let mut buffer = make_buffer();
+    let count = unsafe { FfiSearchRecords(c_str.as_ptr(), buffer.as_mut_ptr(), 10000) };
+    buffer[..count as usize]
+        .iter()
+        .map(slim_to_record)
+        .collect()
+}
 
-    let mut records = Vec::new();
-    for i in 0..count as usize {
-        let r = &buffer[i];
-        let content = CStr::from_bytes_until_nul(&r.content)
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        let preview = CStr::from_bytes_until_nul(&r.preview)
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        let file_path = CStr::from_bytes_until_nul(&r.file_path)
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-
-        records.push(crate::commands::ClipRecord {
-            id: r.id,
-            record_type: if r.record_type == 0 {
-                "text"
-            } else {
-                "image"
-            }
-            .to_string(),
-            content,
-            preview,
-            file_path,
-            timestamp: chrono::DateTime::from_timestamp(r.timestamp, 0)
-                .unwrap_or_else(|| chrono::Utc::now())
-                .to_rfc3339(),
-            is_pinned: r.is_pinned,
-        });
+// 获取记录正文
+pub fn get_record_content(id: i64) -> Option<String> {
+    unsafe {
+        let ptr = FfiGetRecordContent(id);
+        if ptr.is_null() {
+            return None;
+        }
+        let content = CStr::from_ptr(ptr).to_string_lossy().to_string();
+        FfiFreeString(ptr);
+        Some(content)
     }
-    records
 }
 
 // 删除记录

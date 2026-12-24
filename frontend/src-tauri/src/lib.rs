@@ -108,7 +108,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_revision,
             commands::get_records,
+            commands::search_records,
             commands::get_record_content,
             commands::delete_record,
             commands::toggle_pin,

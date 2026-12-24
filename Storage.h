@@ -9,9 +9,6 @@
 #include "ClipboardManager.h"
 using namespace std;
 
-// 全局变量声明
-extern wstring G_ExeDir;
-
 // 清理规则类型枚举
 enum CleanupRuleType
 {
@@ -26,12 +23,12 @@ struct CleanupRule
     int id;                    // 规则ID
     wstring name;              // 规则名称
     bool enabled;              // 是否启用
-    int priority;              // 优先级（数字越小优先级越高）
+    int priority;              // 优先级
     CleanupRuleType type;      // 规则类型
-    int days;                  // 保留天数（按时间清理）
-    int maxRecords;            // 最大记录数（按数量清理）
-    int maxSizeMB;             // 最大大小MB（按大小清理）
-    bool deleteImages;         // 是否同时删除图片
+    int days;                  // 保留天数
+    int maxRecords;            // 最大记录数
+    int maxSizeMB;             // 最大大小MB
+    bool deleteImages;         // 是否删除图片
 };
 
 // 清理规则管理器类
@@ -41,7 +38,7 @@ public:
     CleanupRuleManager ();
     ~CleanupRuleManager ();
 
-    // 设置存储目录
+    // 设置数据目录
     void SetRootDir (const wstring& rootDir);
 
     // 加载规则
@@ -82,7 +79,7 @@ private:
     int GenerateRuleId ();
 
     vector<CleanupRule> m_rules;    // 清理规则列表
-    wstring m_rootDir;              // 程序根目录
+    wstring m_rootDir;              // 数据目录
     int m_nextId;                   // 下一个规则ID
 };
 
@@ -93,19 +90,34 @@ public:
     Storage ();
     ~Storage ();
 
+    // 设置exe目录（迁移旧数据用）
+    void SetExeDir (const wstring& exeDir);
+
     // 初始化存储系统
     bool Initialize ();
 
-    // 设置程序根目录
-    void SetRootDir (const wstring& rootDir);
+    // 获取数据目录
+    wstring GetDataDir ();
 
-    // 保存记录到文件
-    bool SaveRecords (const vector<ClipRecord>& records);
+    // 插入单条记录
+    bool InsertRecord (const ClipRecord& record);
 
-    // 从文件加载记录
+    // 更新置顶状态
+    bool UpdateRecordPin (int id, bool isPinned);
+
+    // 删除单条记录
+    bool DeleteRecordById (int id);
+
+    // 批量删除记录
+    int DeleteRecordsByIds (const vector<int>& ids);
+
+    // 清空所有记录行
+    bool ClearAllRows ();
+
+    // 从数据库加载记录
     bool LoadRecords (vector<ClipRecord>& records);
 
-    // 删除过期记录
+    // 删除过期记录（含数据库与文件）
     int DeleteExpiredRecords (vector<ClipRecord>& records, int retentionDays);
 
     // 删除记录对应的图片文件
@@ -123,10 +135,10 @@ public:
     // 加载开机自启设置
     bool LoadAutoStartSetting (bool& enabled);
 
-    // 保存关闭时最小化到托盘设置
+    // 保存最小化到托盘设置
     bool SaveMinimizeToTraySetting (bool enabled);
 
-    // 加载关闭时最小化到托盘设置
+    // 加载最小化到托盘设置
     bool LoadMinimizeToTraySetting (bool& enabled);
 
     // 设置开机自启（写入/删除注册表）
@@ -139,17 +151,33 @@ public:
     CleanupRuleManager& GetCleanupRuleManager ();
 
 private:
+    // 解析用户数据目录
+    void ResolveDataDir ();
+
     // 确保存储目录存在
-    void EnsureDirectories ();
+    bool EnsureDirectories ();
 
-    // 获取索引文件路径（绝对路径）
-    string GetIndexPath ();
+    // 打开数据库并执行迁移
+    bool OpenDatabase ();
 
-    // 获取设置文件路径（绝对路径）
-    string GetSettingsPath ();
+    // 执行SQL（失败记日志）
+    bool ExecSql (const char* sql);
 
-    wstring m_rootDir;         // 程序根目录
+    // 执行schema迁移
+    bool MigrateSchema ();
+
+    // 确保dedupKey列存在
+    bool EnsureDedupKeyColumn ();
+
+    // 修正迁移后图片路径
+    bool FixImagePaths (const wstring& oldPrefix, const wstring& newPrefix);
+
+    wstring m_exeDir;          // exe目录
+    wstring m_dataDir;         // 数据目录
     bool m_initialized;        // 是否已初始化
+    bool m_didMigrate;         // 本次是否迁移了数据
+    wstring m_migrateOldClips; // 迁移源目录
+    wstring m_migrateNewClips; // 迁移目标目录
     CleanupRuleManager m_cleanupRuleManager;  // 清理规则管理器
 };
 

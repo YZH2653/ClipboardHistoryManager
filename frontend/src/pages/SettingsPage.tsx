@@ -71,8 +71,6 @@ function SettingsPage() {
                     maxRecords: 1000,
                     autoStart: false,
                     minimizeToTray: true,
-                    hotkeyToggle: "ctrl+alt+v",
-                    hotkeyCopy: "ctrl+alt+c",
                 });
                 message.success("已恢复默认设置");
             },

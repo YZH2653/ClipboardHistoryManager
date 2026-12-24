@@ -1,15 +1,12 @@
 use serde::{Deserialize, Serialize};
 
-// 剪贴板记录
+// 剪贴板记录（瘦身）
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ClipRecord {
     pub id: i64,
     #[serde(rename = "type")]
     pub record_type: String,
-    pub content: String,
     pub preview: String,
-    #[serde(rename = "filePath")]
-    pub file_path: String,
     pub timestamp: String,
     #[serde(rename = "isPinned")]
     pub is_pinned: bool,
@@ -28,22 +25,28 @@ pub struct Settings {
     pub minimize_to_tray: bool,
 }
 
-// 获取所有记录（通过C++ FFI）
+// 获取修订号（变化才需拉取列表）
+#[tauri::command]
+pub fn get_revision() -> Result<i64, String> {
+    Ok(crate::ffi::get_revision())
+}
+
+// 获取所有记录
 #[tauri::command]
 pub fn get_records() -> Result<Vec<ClipRecord>, String> {
     Ok(crate::ffi::get_records())
 }
 
+// 按关键字搜索记录
+#[tauri::command]
+pub fn search_records(keyword: String) -> Result<Vec<ClipRecord>, String> {
+    Ok(crate::ffi::search_records(&keyword))
+}
+
 // 获取记录内容（用于复制）
 #[tauri::command]
 pub fn get_record_content(id: i64) -> Result<String, String> {
-    let records = crate::ffi::get_records();
-    for r in &records {
-        if r.id == id {
-            return Ok(r.content.clone());
-        }
-    }
-    Err("记录不存在".to_string())
+    crate::ffi::get_record_content(id).ok_or_else(|| "记录不存在".to_string())
 }
 
 // 删除记录

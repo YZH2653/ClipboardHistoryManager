@@ -54,12 +54,14 @@ ClipboardHistoryManager/
 │   ├── src/                 # React 源码
 │   ├── src-tauri/           # Rust 桥接层
 │   └── package.json         # Node.js 依赖
-├── ffi_bridge.cpp           # C++ FFI 桥接层
-├── ClipboardManager.h/cpp   # 剪贴板监听（Win32 API）
+├── ffi_bridge.cpp           # C++ FFI 桥接层（单一数据源）
+├── ClipboardManager.h/cpp   # 剪贴板解析（Win32 API）
 ├── Storage.h/cpp            # SQLite 存储管理
+├── RecordUtils.h/cpp        # 纯函数（ID/清理/截断/DIB解析）
+├── Logger.h/cpp             # 滚动文件日志
 ├── sqlite3.h/c              # SQLite 引擎
 ├── json.hpp                 # JSON 解析库
-├── clips/                   # 运行时数据
+├── tests/                   # 单元测试
 ├── docs/                    # 项目文档
 ├── versions/                # 版本历史
 └── devlogs/                 # 开发日志
@@ -103,8 +105,22 @@ React 前端 → Tauri invoke → Rust FFI → C++ 后端
 - **最大记录数**：默认最多保存1000条记录
 - **开机自启**：通过 Windows 注册表实现
 - **最小化到托盘**：默认开启
+- **数据存储位置**：`%LOCALAPPDATA%\ClipboardHistoryManager\clips\`（数据库、图片、日志）
 
 ## 📝 更新日志
+
+### v2.1.0 (2026-12-24)
+- 🔧 修复重启后记录ID撞号导致记录丢失（P0）
+- 🔧 修复最大记录数设置不生效（P0）
+- 🔧 修复全置顶时清理死循环卡死（P0）
+- 🔧 修复图片花屏（DIB位数据指针错误，P0）
+- 🔧 保存改为增量写入，开启WAL，时间戳改毫秒（性能）
+- 🔧 列表接口瘦身，正文按需获取，修订号增量拉取（性能）
+- 🔧 图片去重改为全图像素校验和（可靠性）
+- 🔧 数据目录迁移到用户本地应用数据（Program Files 可用）
+- 🔧 剪贴板打开重试、UTF-8边界截断、单字符内容保留
+- 🔧 关闭流程竞态修复、重复监听注册移除
+- ✨ 新增滚动文件日志与单元测试（tests/）
 
 ### v2.0.0 (2026-08-25)
 - ✨ 全新 Tauri + React 架构

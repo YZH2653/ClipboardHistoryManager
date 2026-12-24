@@ -5,6 +5,8 @@ fn main() {
         .file("../../ffi_bridge.cpp")
         .file("../../ClipboardManager.cpp")
         .file("../../Storage.cpp")
+        .file("../../RecordUtils.cpp")
+        .file("../../Logger.cpp")
         .define("UNICODE", None)
         .define("_UNICODE", None)
         .warnings(false)

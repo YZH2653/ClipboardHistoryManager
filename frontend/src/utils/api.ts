@@ -1,9 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ClipRecord, Settings } from "../types";
 
+// 获取修订号（变化才需拉取列表）
+export async function getRevision(): Promise<number> {
+    return invoke("get_revision");
+}
+
 // 获取所有记录
 export async function getRecords(): Promise<ClipRecord[]> {
     return invoke("get_records");
+}
+
+// 按关键字搜索记录（后端匹配正文）
+export async function searchRecords(keyword: string): Promise<ClipRecord[]> {
+    return invoke("search_records", { keyword });
 }
 
 // 获取记录内容（用于复制）
