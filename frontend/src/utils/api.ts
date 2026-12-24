@@ -50,3 +50,18 @@ export async function saveSettings(settings: Settings): Promise<void> {
 export async function clearAllRecords(): Promise<void> {
     return invoke("clear_all_records");
 }
+
+// 开启Win+V接管（请求管理员授权）
+export async function winvTakeoverEnable(): Promise<boolean> {
+    return invoke("winv_takeover_enable");
+}
+
+// 关闭Win+V接管
+export async function winvTakeoverDisable(): Promise<boolean> {
+    return invoke("winv_takeover_disable");
+}
+
+// 查询Win+V接管状态
+export async function winvTakeoverActive(): Promise<boolean> {
+    return invoke("winv_takeover_active");
+}

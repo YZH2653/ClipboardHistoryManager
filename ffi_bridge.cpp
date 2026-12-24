@@ -9,6 +9,7 @@
 #include "RecordUtils.h"
 #include "Storage.h"
 #include "Logger.h"
+#include "WinVTakeover.h"
 using namespace std;
 
 // 全局后端实例
@@ -24,6 +25,7 @@ static DWORD G_ClipThreadId = 0;
 static int G_NextId = 1;
 static int G_MaxRecords = 1000;
 static int64_t G_Revision = 1;
+static UINT G_MsgWinVShow = 0;
 
 // FFI 瘦身记录结构
 struct FFISlimRecord
@@ -176,6 +178,13 @@ static LRESULT CALLBACK HiddenWndProc (
         }
         return 0;
     }
+    if ( msg == G_MsgWinVShow )
+    {
+        // 辅助进程拦到Win+V，唤起主窗口
+        LogMessage ("WinV show requested");
+        NotifyWinVShow ();
+        return 0;
+    }
     if ( msg == WM_DESTROY )
     {
         PostQuitMessage (0);
@@ -229,6 +238,8 @@ bool FfiInitialize (const char* rootDirUtf8)
     if ( G_Initialized ) return true;
 
     InitializeCriticalSection (&G_RecordsLock);
+    G_MsgWinVShow = RegisterWindowMessageW (
+        L"ClipboardHistoryManager_WinVShow");
 
     wstring exeDir = Utf8ToWstring (string (rootDirUtf8));
     G_Storage.SetExeDir (exeDir);

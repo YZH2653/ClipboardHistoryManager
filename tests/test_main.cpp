@@ -12,6 +12,7 @@
 #include <vector>
 #include "RecordUtils.h"
 #include "Storage.h"
+#include "WinVTakeover.h"
 #include "sqlite3.h"
 using namespace std;
 
@@ -520,6 +521,46 @@ static void TestStorage ()
     Check (records.empty (), "storage-clear-persisted");
 }
 
+// 测试Win+V组合键跟踪（接管逻辑核心）
+static void TestWinVTracker ()
+{
+    WinVTracker tracker;
+    bool show = false;
+    // 纯V不拦截
+    Check (!tracker.OnKey ('V', true, false, show) && !show,
+        "winv-plain-v-passthrough");
+    // Win按下放行
+    Check (!tracker.OnKey (VK_LWIN, true, false, show),
+        "winv-win-down-passthrough");
+    // Win+V拦截并触发一次
+    Check (tracker.OnKey ('V', true, false, show) && show,
+        "winv-chord-swallow-and-show");
+    // 长按重复只吞不触发
+    Check (tracker.OnKey ('V', true, false, show) && !show,
+        "winv-repeat-no-show");
+    // V抬起吞掉
+    Check (tracker.OnKey ('V', false, false, show),
+        "winv-v-up-swallowed");
+    // 组合后的Win抬起吞掉防开始菜单
+    Check (tracker.OnKey (VK_LWIN, false, false, show),
+        "winv-win-up-swallowed");
+    // 无组合的Win抬起放行
+    Check (!tracker.OnKey (VK_LWIN, true, false, show),
+        "winv-win-down-2");
+    Check (!tracker.OnKey (VK_LWIN, false, false, show),
+        "winv-win-up-passthrough");
+    // 注入按键同样拦截（屏幕键盘/自动化行为一致）
+    WinVTracker injected;
+    injected.OnKey (VK_LWIN, true, false, show);
+    Check (injected.OnKey ('V', true, true, show) && show,
+        "winv-injected-v-intercepted");
+    // Win+A等其他组合放行
+    WinVTracker other;
+    other.OnKey (VK_LWIN, true, false, show);
+    Check (!other.OnKey ('A', true, false, show) && !show,
+        "winv-win-a-passthrough");
+}
+
 int main ()
 {
     printf ("==== ClipboardHistoryManager unit tests ====\n");
@@ -537,6 +578,7 @@ int main ()
     TestImageDedupKey ();
     TestLegacySilentLoss ();
     TestStorage ();
+    TestWinVTracker ();
 
     Gdiplus::GdiplusShutdown (gdiplusToken);
     printf ("==== 复现旧缺陷 %d 项，失败 %d 项 ====\n", G_Reproduced, G_Failed);

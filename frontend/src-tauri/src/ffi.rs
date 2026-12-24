@@ -42,6 +42,36 @@ extern "C" {
     fn FfiClearAll();
     fn FfiGetSettings(settings: *mut FFISettings);
     fn FfiSaveSettings(settings: *const FFISettings);
+    fn FfiWinVHelperMain() -> i32;
+    fn FfiWinVTakeoverEnable() -> bool;
+    fn FfiWinVTakeoverDisable() -> bool;
+    fn FfiWinVTakeoverActive() -> bool;
+    fn FfiSetWinVCallback(callback: extern "C" fn());
+}
+
+// 提权辅助进程入口（--winv-helper模式）
+pub fn winv_helper_main() {
+    unsafe { FfiWinVHelperMain(); }
+}
+
+// 开启Win+V接管
+pub fn winv_takeover_enable() -> bool {
+    unsafe { FfiWinVTakeoverEnable() }
+}
+
+// 关闭Win+V接管
+pub fn winv_takeover_disable() -> bool {
+    unsafe { FfiWinVTakeoverDisable() }
+}
+
+// 查询接管状态
+pub fn winv_takeover_active() -> bool {
+    unsafe { FfiWinVTakeoverActive() }
+}
+
+// 注册Win+V显示回调
+pub fn set_winv_callback(callback: extern "C" fn()) {
+    unsafe { FfiSetWinVCallback(callback); }
 }
 
 fn make_buffer() -> Vec<FFISlimRecord> {

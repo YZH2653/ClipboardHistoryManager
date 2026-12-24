@@ -6,6 +6,31 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+// 主窗口句柄（供Win+V回调使用）
+static APP_HANDLE: std::sync::Mutex<Option<tauri::AppHandle>> =
+    std::sync::Mutex::new(None);
+
+// Win+V被拦截时切换主窗口显示
+extern "C" fn on_winv_show() {
+    if let Ok(guard) = APP_HANDLE.lock() {
+        if let Some(app) = guard.as_ref() {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.is_visible().unwrap_or(false) {
+                    let _ = window.hide();
+                } else {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+        }
+    }
+}
+
+// Win+V提权辅助进程入口（无界面，只跑键盘钩子）
+pub fn run_winv_helper() {
+    ffi::winv_helper_main();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -30,6 +55,10 @@ pub fn run() {
             if !ffi::initialize(&exe_dir) {
                 eprintln!("C++后端初始化失败");
             }
+
+            // 注册Win+V接管回调
+            *APP_HANDLE.lock().unwrap() = Some(app.handle().clone());
+            ffi::set_winv_callback(on_winv_show);
 
             // 创建托盘菜单
             let show_item = MenuItemBuilder::with_id("show", "显示窗口").build(app)?;
@@ -118,6 +147,9 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::clear_all_records,
+            commands::winv_takeover_enable,
+            commands::winv_takeover_disable,
+            commands::winv_takeover_active,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

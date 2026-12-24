@@ -91,3 +91,29 @@ pub fn clear_all_records() -> Result<(), String> {
     crate::ffi::clear_all();
     Ok(())
 }
+
+// 开启Win+V接管（请求管理员授权）
+#[tauri::command]
+pub fn winv_takeover_enable() -> Result<bool, String> {
+    if crate::ffi::winv_takeover_enable() {
+        Ok(true)
+    } else {
+        Err("开启失败：授权被取消或辅助进程未就绪".to_string())
+    }
+}
+
+// 关闭Win+V接管
+#[tauri::command]
+pub fn winv_takeover_disable() -> Result<bool, String> {
+    if crate::ffi::winv_takeover_disable() {
+        Ok(true)
+    } else {
+        Err("关闭失败：辅助进程未响应".to_string())
+    }
+}
+
+// 查询Win+V接管状态
+#[tauri::command]
+pub fn winv_takeover_active() -> Result<bool, String> {
+    Ok(crate::ffi::winv_takeover_active())
+}

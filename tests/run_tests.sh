@@ -13,8 +13,9 @@ g++ -std=c++17 -O1 -I. \
     RecordUtils.cpp \
     Storage.cpp \
     Logger.cpp \
+    WinVTakeover.cpp \
     tests/sqlite3_test.o \
-    -lgdiplus -lgdi32 -luser32 -ladvapi32 -lole32 -luuid \
+    -lgdiplus -lgdi32 -luser32 -ladvapi32 -lole32 -luuid -lshell32 \
     -static-libgcc -static-libstdc++
 
 echo "== 运行测试 =="
