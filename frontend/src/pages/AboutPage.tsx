@@ -39,7 +39,7 @@ function AboutPage() {
                         <Tag color="blue">v2.1.0</Tag>
                     </Descriptions.Item>
                     <Descriptions.Item label="更新日期">
-                        2026-08-26
+                        2026-12-25
                     </Descriptions.Item>
                     <Descriptions.Item label="技术栈">
                         <Space wrap>
@@ -140,6 +140,26 @@ function AboutPage() {
                             children: (
                                 <div>
                                     <Tag color="blue">v2.1.0</Tag>
+                                    <span style={{ color: "#999", marginLeft: 8 }}>
+                                        2026-12-25
+                                    </span>
+                                    <Paragraph style={{ marginTop: 8 }}>
+                                        <ul>
+                                            <li>修复 24 项已知问题（重启丢记录、清理卡死、图片花屏等）</li>
+                                            <li>新增「接管 Win+V」：按 Win+V 直接打开本窗口</li>
+                                            <li>列表加载提速，正文按需获取</li>
+                                            <li>数据目录迁移到用户数据区（安装目录无写权限也能用）</li>
+                                            <li>新增运行日志，稳定性与安全性加固</li>
+                                        </ul>
+                                    </Paragraph>
+                                </div>
+                            ),
+                        },
+                        {
+                            color: "green",
+                            children: (
+                                <div>
+                                    <Tag color="green">v2.0.0</Tag>
                                     <span style={{ color: "#999", marginLeft: 8 }}>
                                         2026-08-26
                                     </span>

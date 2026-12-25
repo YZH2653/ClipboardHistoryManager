@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Layout, Menu } from "antd";
 import {
     HistoryOutlined,
     SettingOutlined,
     InfoCircleOutlined,
 } from "@ant-design/icons";
+import { listen } from "@tauri-apps/api/event";
 import HistoryPage from "../pages/HistoryPage";
 import SettingsPage from "../pages/SettingsPage";
 import AboutPage from "../pages/AboutPage";
@@ -39,6 +40,14 @@ const pageComponents: Record<string, React.ComponentType> = {
 
 function MainLayout() {
     const [selectedKey, setSelectedKey] = useState("history");
+
+    // 窗口被唤起（Win+V/快捷键/托盘）时回到主界面
+    useEffect(() => {
+        const unlisten = listen("show-home", () => setSelectedKey("history"));
+        return () => {
+            unlisten.then((f) => f());
+        };
+    }, []);
 
     const PageComponent = pageComponents[selectedKey] || HistoryPage;
 

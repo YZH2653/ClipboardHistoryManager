@@ -1,6 +1,7 @@
 mod commands;
 mod ffi;
 
+use tauri::Emitter;
 use tauri::Manager;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
@@ -10,6 +11,15 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 static APP_HANDLE: std::sync::Mutex<Option<tauri::AppHandle>> =
     std::sync::Mutex::new(None);
 
+// 显示主窗口并回到主界面
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+        let _ = app.emit("show-home", ());
+    }
+}
+
 // Win+V被拦截时切换主窗口显示
 extern "C" fn on_winv_show() {
     if let Ok(guard) = APP_HANDLE.lock() {
@@ -18,8 +28,7 @@ extern "C" fn on_winv_show() {
                 if window.is_visible().unwrap_or(false) {
                     let _ = window.hide();
                 } else {
-                    let _ = window.show();
-                    let _ = window.set_focus();
+                    show_main_window(app);
                 }
             }
         }
@@ -38,10 +47,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            show_main_window(app);
         }))
         .setup(|app| {
             // 获取exe目录，初始化C++后端
@@ -75,10 +81,7 @@ pub fn run() {
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        show_main_window(app);
                     }
                     "quit" => {
                         ffi::shutdown();
@@ -88,11 +91,7 @@ pub fn run() {
                 })
                 .on_tray_icon_event(|tray_icon, event| {
                     if let TrayIconEvent::DoubleClick { .. } = event {
-                        let app = tray_icon.app_handle();
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        show_main_window(tray_icon.app_handle());
                     }
                 })
                 .build(app)?;
@@ -126,8 +125,7 @@ pub fn run() {
                             if window.is_visible().unwrap_or(false) {
                                 let _ = window.hide();
                             } else {
-                                let _ = window.show();
-                                let _ = window.set_focus();
+                                show_main_window(&app_clone);
                             }
                         }
                     }
