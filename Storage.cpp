@@ -169,31 +169,44 @@ void Storage::ResolveDataDir ()
 {
     wchar_t appData[MAX_PATH];
     DWORD len = GetEnvironmentVariableW (L"LOCALAPPDATA", appData, MAX_PATH);
-    wstring target;
+    wstring baseDir;
     if ( len > 0 && len < MAX_PATH )
     {
-        target = wstring (appData) + L"\\ClipboardHistoryManager";
+        baseDir = wstring (appData) + L"\\ClipboardHistoryManager";
     }
-    wstring oldClips = m_exeDir + L"\\clips";
-    bool hasOld = GetFileAttributesW (oldClips.c_str ()) != INVALID_FILE_ATTRIBUTES;
+    // 数据固定放在 data 子目录，与安装的程序文件隔离
+    wstring target = baseDir.empty () ? L"" : baseDir + L"\\data";
+    // 迁移源按新旧优先：v2.1早期的base\clips、v2.0的exeDir\clips
+    wstring legacyClips = baseDir + L"\\clips";
+    wstring exeClips = m_exeDir + L"\\clips";
     bool useTarget = false;
     bool migrated = false;
     DWORD migrateError = 0;
     if ( !target.empty () )
     {
+        CreateDirectoryW (baseDir.c_str (), NULL);
         CreateDirectoryW (target.c_str (), NULL);
         wstring newClips = target + L"\\clips";
         bool hasNew = GetFileAttributesW (newClips.c_str ()) != INVALID_FILE_ATTRIBUTES;
-        if ( hasOld && !hasNew )
+        wstring srcClips;
+        if ( !hasNew && GetFileAttributesW (legacyClips.c_str ()) != INVALID_FILE_ATTRIBUTES )
+        {
+            srcClips = legacyClips;
+        }
+        else if ( !hasNew && GetFileAttributesW (exeClips.c_str ()) != INVALID_FILE_ATTRIBUTES )
+        {
+            srcClips = exeClips;
+        }
+        if ( !srcClips.empty () )
         {
             // 跨卷需复制后删除源（MoveFileW不能跨卷移目录）
-            if ( CopyDirRecursive (oldClips, newClips) )
+            if ( CopyDirRecursive (srcClips, newClips) )
             {
-                DeleteDirRecursive (oldClips);
+                DeleteDirRecursive (srcClips);
                 hasNew = true;
                 migrated = true;
                 m_didMigrate = true;
-                m_migrateOldClips = oldClips;
+                m_migrateOldClips = srcClips;
                 m_migrateNewClips = newClips;
             }
             else
@@ -207,7 +220,13 @@ void Storage::ResolveDataDir ()
                 DeleteDirRecursive (newClips);
             }
         }
-        useTarget = !hasOld || hasNew;
+        useTarget = true;
+        // 仅当迁移失败且旧数据仍在源位置时回退
+        if ( migrateError != 0
+            && GetFileAttributesW (srcClips.c_str ()) != INVALID_FILE_ATTRIBUTES )
+        {
+            useTarget = false;
+        }
     }
     m_dataDir = useTarget ? target : m_exeDir;
     LogInit (m_dataDir + L"\\logs");

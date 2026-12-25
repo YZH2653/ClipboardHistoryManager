@@ -1,6 +1,7 @@
 fn main() {
     // 显式声明C++源码变更监控（cc crate不自动申报）
     for file in [
+        "build.rs",
         "../../ffi_bridge.cpp",
         "../../ClipboardManager.cpp",
         "../../Storage.cpp",
@@ -17,7 +18,7 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed={}", file);
     }
-    // 编译C++源文件
+    // 编译C++源文件（不自动链动态stdc++）
     cc::Build::new()
         .cpp(true)
         .file("../../ffi_bridge.cpp")
@@ -29,6 +30,7 @@ fn main() {
         .define("UNICODE", None)
         .define("_UNICODE", None)
         .warnings(false)
+        .cpp_link_stdlib(None)
         .compile("clipboard_cpp");
 
     // 编译C源文件（sqlite3）
@@ -45,6 +47,25 @@ fn main() {
     println!("cargo:rustc-link-lib=gdiplus");
     println!("cargo:rustc-link-lib=shell32");
     println!("cargo:rustc-link-lib=advapi32");
+
+    // MinGW运行库静态链接，发布不带DLL
+    for lib in ["libstdc++.a", "libwinpthread.a"] {
+        let out = std::process::Command::new("gcc")
+            .arg(format!("-print-file-name={}", lib))
+            .output()
+            .expect("gcc not found");
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !path.is_empty() && path != lib {
+            let dir = std::path::Path::new(&path)
+                .parent()
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            println!("cargo:rustc-link-search=native={}", dir);
+        }
+    }
+    println!("cargo:rustc-link-lib=static=stdc++");
+    println!("cargo:rustc-link-lib=static=winpthread");
 
     tauri_build::build()
 }

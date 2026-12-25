@@ -436,7 +436,7 @@ static void TestStorage ()
     Storage storage;
     storage.SetExeDir (exeDir);
     Check (storage.Initialize (), "storage-init");
-    Check (storage.GetDataDir () == appData + L"\\ClipboardHistoryManager",
+    Check (storage.GetDataDir () == appData + L"\\ClipboardHistoryManager\\data",
         "storage-data-dir-localappdata");
     Check (GetFileAttributesW (oldClips.c_str ()) == INVALID_FILE_ATTRIBUTES,
         "storage-old-clips-migrated");
