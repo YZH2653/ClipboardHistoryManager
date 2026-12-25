@@ -110,10 +110,12 @@ function AboutPage() {
                         <SafetyCertificateOutlined style={{ fontSize: 24, color: "#52c41a", marginTop: 4 }} />
                         <div>
                             <div style={{ fontWeight: "bold", marginBottom: 4 }}>
-                                数据安全
+                                数据存储
                             </div>
                             <div style={{ color: "#666" }}>
-                                本地存储，支持自动清理过期记录，保护隐私安全
+                                历史记录仅保存在本机（明文 SQLite，位于
+                                %LOCALAPPDATA%\ClipboardHistoryManager\data\clips），
+                                不会上传；暂不支持加密存储。支持自动清理过期记录
                             </div>
                         </div>
                     </div>

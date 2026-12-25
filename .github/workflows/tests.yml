@@ -1,0 +1,21 @@
+name: tests
+
+# 最小验证链：push 时跑单元测试（run_tests.sh）
+on:
+  push:
+  pull_request:
+
+jobs:
+  unit-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc
+
+      - name: 编译并运行单元测试
+        shell: msys2 {0}
+        run: bash tests/run_tests.sh

@@ -114,6 +114,9 @@ npm run tauri dev      # 开发模式（热重载）
 2. **涉及重启后、断电后、并发下的行为，必须写明验证方式**，不能只写「已处理」
 3. **文档中的每条承诺必须能指到代码位置和验证方式**；指不到的，从文档里删掉
 
+> 生命周期与异常路径逐场景清单见 [docs/lifecycle-checklist.md](docs/lifecycle-checklist.md)（发版前逐行确认）。
+> 最小验证链：关键纯函数单测（tests/）+ 核心路径 smoke + CI（.github/workflows/tests.yml，push 时跑单测）。
+
 ## 发版前自查清单（逐项打勾才发版）
 
 | 序号 | 检查项 | 通过标准 |
