@@ -18,8 +18,7 @@
         "minWidth": 500,
         "minHeight": 400,
         "center": true,
-        "resizable": true,
-        "additionalBrowserArgs": "--proxy-bypass-list=\"<loopback>;*.localhost\""
+        "resizable": true
       }
     ],
     "security": {

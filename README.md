@@ -147,6 +147,10 @@ React 前端 → Tauri invoke → Rust FFI → C++ 后端
 
 本项目基于 [MIT License](LICENSE) 开源。
 
+**第三方组件**：SQLite3（[Public Domain](https://sqlite.org/copyright.html)，`sqlite3.c/h`）、
+nlohmann/json（[MIT](https://github.com/nlohmann/json/blob/develop/LICENSE.MIT)，`json.hpp`），
+均随源码分发；其余依赖（Tauri、React、Ant Design、GDI+ 等）经包管理器/系统组件引入，见各自许可。
+
 Copyright (c) 2026 YZH2653
 
 ## 👨‍💻 作者
