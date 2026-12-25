@@ -1,6 +1,6 @@
 [package]
 name = "clipboard-history-manager"
-version = "2.0.0"
+version = "2.1.0"
 description = "历史剪贴板管理器"
 authors = ["YZH2653"]
 license = "MIT"
@@ -9,6 +9,11 @@ edition = "2021"
 [lib]
 name = "clipboard_history_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
+
+[features]
+# 该特性用于生产构建（嵌入前端资源），不可删除
+# 缺失时应用按开发模式编译：界面指向 localhost 开发服务器
+custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

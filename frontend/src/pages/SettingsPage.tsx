@@ -19,18 +19,48 @@ import {
     ImportOutlined,
     DeleteOutlined,
 } from "@ant-design/icons";
-import { getSettings, saveSettings, clearAllRecords } from "../utils/api";
+import {
+    getSettings,
+    saveSettings,
+    clearAllRecords,
+    winvTakeoverEnable,
+    winvTakeoverDisable,
+    winvTakeoverActive,
+} from "../utils/api";
 import type { Settings } from "../types";
 
 function SettingsPage() {
     const [form] = Form.useForm();
     const [loading, setLoading] = useState(false);
     const [initialLoading, setInitialLoading] = useState(true);
+    const [winvActive, setWinvActive] = useState(false);
+    const [winvLoading, setWinvLoading] = useState(false);
 
     // 加载设置
     useEffect(() => {
         loadSettings();
+        winvTakeoverActive().then(setWinvActive).catch(() => {});
     }, []);
+
+    // 切换Win+V接管
+    const handleWinVToggle = async (checked: boolean) => {
+        setWinvLoading(true);
+        try {
+            if (checked) {
+                await winvTakeoverEnable();
+                message.success("已接管 Win+V，按 Win+V 将打开本窗口");
+            } else {
+                await winvTakeoverDisable();
+                message.success("已恢复系统 Win+V 剪贴板");
+            }
+            setWinvActive(checked);
+        } catch (error) {
+            message.error(String(error));
+            winvTakeoverActive().then(setWinvActive).catch(() => {});
+        } finally {
+            setWinvLoading(false);
+        }
+    };
 
     const loadSettings = async () => {
         try {
@@ -71,8 +101,6 @@ function SettingsPage() {
                     maxRecords: 1000,
                     autoStart: false,
                     minimizeToTray: true,
-                    hotkeyToggle: "ctrl+alt+v",
-                    hotkeyCopy: "ctrl+alt+c",
                 });
                 message.success("已恢复默认设置");
             },
@@ -222,6 +250,24 @@ function SettingsPage() {
                         <Form.Item label="显示/隐藏窗口">
                             <Space>
                                 <Tag>Ctrl</Tag> + <Tag>Alt</Tag> + <Tag>V</Tag>
+                            </Space>
+                        </Form.Item>
+
+                        <Form.Item
+                            label="接管 Win+V"
+                            tooltip="开启后按 Win+V 不再打开系统剪贴板，改为显示本窗口；需要管理员授权，重启程序后需重新开启"
+                        >
+                            <Space>
+                                <Switch
+                                    checked={winvActive}
+                                    loading={winvLoading}
+                                    onChange={handleWinVToggle}
+                                />
+                                <span style={{ color: "#999", fontSize: 12 }}>
+                                    {winvActive
+                                        ? "已接管：Win+V 打开本窗口"
+                                        : "未接管：Win+V 打开系统剪贴板"}
+                                </span>
                             </Space>
                         </Form.Item>
                     </Card>

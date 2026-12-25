@@ -1,19 +1,50 @@
 #include <windows.h>
 #include <cstdint>
-#include "ClipboardManager.h"
-#include "Storage.h"
+#include <cstdlib>
+#include <cwctype>
 #include <string>
 #include <vector>
+#include <unordered_map>
+#include "ClipboardManager.h"
+#include "RecordUtils.h"
+#include "Storage.h"
+#include "Logger.h"
+#include "WinVTakeover.h"
 using namespace std;
 
 // 全局后端实例
 static ClipboardManager G_ClipManager;
 static Storage G_Storage;
 static vector<ClipRecord> G_Records;
+static unordered_map<wstring, int> G_DedupKeys;
 static CRITICAL_SECTION G_RecordsLock;
 static bool G_Initialized = false;
 static HWND G_HiddenWnd = NULL;
 static HANDLE G_ClipThread = NULL;
+static DWORD G_ClipThreadId = 0;
+static int G_NextId = 1;
+static int G_MaxRecords = 1000;
+static int64_t G_Revision = 1;
+static UINT G_MsgWinVShow = 0;
+
+// FFI 瘦身记录结构
+struct FFISlimRecord
+{
+    int64_t Id;
+    int Type;
+    char Preview[401];
+    int64_t TimestampMs;
+    bool IsPinned;
+};
+
+// FFI 设置结构
+struct FFISettings
+{
+    int RetentionDays;
+    int MaxRecords;
+    bool AutoStart;
+    bool MinimizeToTray;
+};
 
 // 宽字符串转UTF-8
 static string WstringToUtf8 (const wstring& ws)
@@ -39,69 +70,122 @@ static wstring Utf8ToWstring (const string& s)
     return result;
 }
 
+// 宽字符串转小写
+static wstring ToLowerW (const wstring& text)
+{
+    wstring result = text;
+    for ( auto& ch : result )
+    {
+        ch = (wchar_t)towlower (ch);
+    }
+    return result;
+}
+
+// 填充瘦身记录（需持有锁）
+static void FillSlimRecord (const ClipRecord& record, FFISlimRecord* out)
+{
+    out->Id = record.id;
+    out->Type = ( record.type == CLIP_TEXT ) ? 0 : 1;
+    string previewUtf8 = WstringToUtf8 (record.preview);
+    previewUtf8 = TruncateUtf8Bytes (previewUtf8, 400);
+    memset (out->Preview, 0, sizeof (out->Preview));
+    memcpy (out->Preview, previewUtf8.c_str (), previewUtf8.size ());
+    out->TimestampMs = record.timestampMs;
+    out->IsPinned = record.isPinned;
+}
+
+// 减少去重键计数（归零则移除）
+static void ReleaseDedupKey (const wstring& key)
+{
+    if ( key.empty () )
+    {
+        return;
+    }
+    auto it = G_DedupKeys.find (key);
+    if ( it != G_DedupKeys.end () )
+    {
+        it->second--;
+        if ( it->second <= 0 )
+        {
+            G_DedupKeys.erase (it);
+        }
+    }
+}
+
+// 处理捕获到的新记录
+static void StoreNewRecord (ClipRecord& record)
+{
+    vector<ClipRecord> evicted;
+    EnterCriticalSection (&G_RecordsLock);
+    // 去重命中则丢弃
+    if ( !record.dedupKey.empty () && G_DedupKeys[record.dedupKey] > 0 )
+    {
+        LeaveCriticalSection (&G_RecordsLock);
+        if ( record.type == CLIP_IMAGE && !record.filePath.empty () )
+        {
+            DeleteFileW (record.filePath.c_str ());
+        }
+        return;
+    }
+    record.id = G_NextId++;
+    if ( !record.dedupKey.empty () )
+    {
+        G_DedupKeys[record.dedupKey]++;
+    }
+    G_Records.insert (G_Records.begin (), record);
+    evicted = CleanupRecords (G_Records, G_MaxRecords);
+    for ( auto& item : evicted )
+    {
+        ReleaseDedupKey (item.dedupKey);
+    }
+    // 写库失败则回滚内存，保证一致
+    if ( !G_Storage.InsertRecord (record) )
+    {
+        LogMessage ("InsertRecord failed, rollback memory id=%d", record.id);
+        G_Records.erase (G_Records.begin ());
+        ReleaseDedupKey (record.dedupKey);
+        // 被挤出的记录放回
+        for ( auto it = evicted.rbegin (); it != evicted.rend (); ++it )
+        {
+            G_Records.push_back (*it);
+            if ( !it->dedupKey.empty () )
+            {
+                G_DedupKeys[it->dedupKey]++;
+            }
+        }
+        LeaveCriticalSection (&G_RecordsLock);
+        return;
+    }
+    for ( auto& item : evicted )
+    {
+        G_Storage.DeleteRecordFile (item);
+        G_Storage.DeleteRecordById (item.id);
+    }
+    G_Revision++;
+    LeaveCriticalSection (&G_RecordsLock);
+}
+
 // 隐藏窗口过程
 static LRESULT CALLBACK HiddenWndProc (
     HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-    if (msg == WM_CLIPBOARDUPDATE)
+    if ( msg == WM_CLIPBOARDUPDATE )
     {
-        EnterCriticalSection (&G_RecordsLock);
-        // 先检查G_Records里是否已有相同内容（防止复制按钮触发监听导致重复）
-        if (IsClipboardFormatAvailable (CF_UNICODETEXT))
+        ClipRecord record;
+        if ( G_ClipManager.CaptureNewRecord (record) )
         {
-            if (OpenClipboard (G_HiddenWnd))
-            {
-                HANDLE hData = GetClipboardData (CF_UNICODETEXT);
-                if (hData)
-                {
-                    wchar_t* pText = (wchar_t*)GlobalLock (hData);
-                    if (pText)
-                    {
-                        wstring clipText (pText, min ((int)wcslen (pText), 10000));
-                        GlobalUnlock (hData);
-                        CloseClipboard ();
-                        // 检查G_Records里是否已有相同内容
-                        bool exists = false;
-                        for (const auto& r : G_Records)
-                        {
-                            if (r.type == CLIP_TEXT && r.content == clipText)
-                            {
-                                exists = true;
-                                break;
-                            }
-                        }
-                        if (exists)
-                        {
-                            LeaveCriticalSection (&G_RecordsLock);
-                            return 0;
-                        }
-                    }
-                    else
-                    {
-                        CloseClipboard ();
-                    }
-                }
-                else
-                {
-                    CloseClipboard ();
-                }
-            }
+            StoreNewRecord (record);
         }
-        // 内容是新的，调用捕获
-        int oldCount = G_ClipManager.GetRecordCount ();
-        G_ClipManager.OnClipboardUpdate ();
-        int newCount = G_ClipManager.GetRecordCount ();
-        if (newCount > oldCount)
-        {
-            const auto& all = G_ClipManager.GetRecords ();
-            G_Records.insert (G_Records.begin (), all[0]);
-            G_Storage.SaveRecords (G_Records);
-        }
-        G_ClipManager.ClearRecords ();
-        LeaveCriticalSection (&G_RecordsLock);
         return 0;
     }
-    if (msg == WM_DESTROY)
+    if ( msg == G_MsgWinVShow )
+    {
+        // 辅助进程拦到Win+V，唤起主窗口
+        LogMessage ("WinV show requested");
+        NotifyWinVShow ();
+        return 0;
+    }
+    if ( msg == WM_DESTROY )
     {
         PostQuitMessage (0);
         return 0;
@@ -122,75 +206,84 @@ static DWORD WINAPI ClipThreadProc (LPVOID lpParam)
     G_HiddenWnd = CreateWindowEx (0, L"ClipMonitor", L"",
         0, 0, 0, 0, 0, HWND_MESSAGE, NULL,
         GetModuleHandle (NULL), NULL);
+    if ( !G_HiddenWnd )
+    {
+        LogMessage ("CreateWindowEx failed: %lu", GetLastError ());
+        return 1;
+    }
 
-    if (!G_HiddenWnd) return 1;
-
-    // 关键：初始化ClipboardManager的HWND
+    // 唯一的监听注册点
     G_ClipManager.Initialize (G_HiddenWnd);
 
-    AddClipboardFormatListener (G_HiddenWnd);
-
     MSG msg;
-    while (GetMessage (&msg, NULL, 0, 0))
+    while ( GetMessage (&msg, NULL, 0, 0) )
     {
         TranslateMessage (&msg);
         DispatchMessage (&msg);
     }
 
-    RemoveClipboardFormatListener (G_HiddenWnd);
-    DestroyWindow (G_HiddenWnd);
+    if ( G_HiddenWnd )
+    {
+        RemoveClipboardFormatListener (G_HiddenWnd);
+        DestroyWindow (G_HiddenWnd);
+        G_HiddenWnd = NULL;
+    }
     return 0;
 }
-
-// FFI 记录结构
-struct FFIRecord
-{
-    int64_t Id;
-    int Type;
-    char Content[10001];
-    char Preview[101];
-    char FilePath[512];
-    int64_t Timestamp;
-    bool IsPinned;
-};
-
-// FFI 设置结构
-struct FFISettings
-{
-    int RetentionDays;
-    int MaxRecords;
-    bool AutoStart;
-    bool MinimizeToTray;
-};
 
 // 初始化后端
 extern "C" __declspec(dllexport)
 bool FfiInitialize (const char* rootDirUtf8)
 {
-    if (G_Initialized) return true;
+    if ( G_Initialized ) return true;
 
     InitializeCriticalSection (&G_RecordsLock);
+    G_MsgWinVShow = RegisterWindowMessageW (
+        L"ClipboardHistoryManager_WinVShow");
 
-    wstring rootDir = Utf8ToWstring (string (rootDirUtf8));
+    wstring exeDir = Utf8ToWstring (string (rootDirUtf8));
+    G_Storage.SetExeDir (exeDir);
+    if ( !G_Storage.Initialize () )
+    {
+        LogMessage ("Storage initialize failed");
+        return false;
+    }
 
-    G_Storage.SetRootDir (rootDir);
-    if (!G_Storage.Initialize ()) return false;
-
-    G_ClipManager.SetRootDir (rootDir);
+    G_ClipManager.SetDataDir (G_Storage.GetDataDir ());
     G_ClipManager.InitializeGdiplus ();
 
     int retention = 3, maxRec = 1000;
     G_Storage.LoadSettings (retention, maxRec);
-    G_ClipManager.SetMaxRecords (maxRec);
+    G_MaxRecords = maxRec;
 
-    // 直接加载到G_Records，不经过G_ClipManager
     G_Storage.LoadRecords (G_Records);
+    G_NextId = ComputeNextId (G_Records);
+    for ( auto& record : G_Records )
+    {
+        if ( !record.dedupKey.empty () )
+        {
+            G_DedupKeys[record.dedupKey]++;
+        }
+    }
+    int beforeCount = (int)G_Records.size ();
     G_Storage.DeleteExpiredRecords (G_Records, retention);
+    if ( (int)G_Records.size () < beforeCount )
+    {
+        G_DedupKeys.clear ();
+        for ( auto& record : G_Records )
+        {
+            if ( !record.dedupKey.empty () )
+            {
+                G_DedupKeys[record.dedupKey]++;
+            }
+        }
+    }
 
     G_ClipThread = CreateThread (
-        NULL, 0, ClipThreadProc, NULL, 0, NULL);
+        NULL, 0, ClipThreadProc, NULL, 0, &G_ClipThreadId);
 
     G_Initialized = true;
+    LogMessage ("Backend initialized, nextId=%d", G_NextId);
     return true;
 }
 
@@ -198,54 +291,110 @@ bool FfiInitialize (const char* rootDirUtf8)
 extern "C" __declspec(dllexport)
 void FfiShutdown ()
 {
-    if (!G_Initialized) return;
+    if ( !G_Initialized ) return;
 
-    if (G_HiddenWnd)
+    // 线程消息与窗口消息双保险，确保线程退出
+    if ( G_ClipThreadId != 0 )
+    {
+        PostThreadMessage (G_ClipThreadId, WM_QUIT, 0, 0);
+    }
+    if ( G_HiddenWnd )
     {
         PostMessage (G_HiddenWnd, WM_CLOSE, 0, 0);
     }
-    if (G_ClipThread)
+    if ( G_ClipThread )
     {
-        WaitForSingleObject (G_ClipThread, 3000);
-        CloseHandle (G_ClipThread);
-        G_ClipThread = NULL;
+        DWORD waitResult = WaitForSingleObject (G_ClipThread, 3000);
+        if ( waitResult == WAIT_OBJECT_0 )
+        {
+            CloseHandle (G_ClipThread);
+            G_ClipThread = NULL;
+            G_ClipManager.ShutdownGdiplus ();
+        }
+        else
+        {
+            LogMessage ("Clip thread shutdown timeout");
+        }
+        // 临界区不销毁：退出期间命令线程可能仍在使用，交由进程回收
     }
-
-    G_Storage.SaveRecords (G_Records);
-    G_ClipManager.ShutdownGdiplus ();
-    DeleteCriticalSection (&G_RecordsLock);
     G_Initialized = false;
 }
 
-// 获取所有记录
+// 获取修订号
 extern "C" __declspec(dllexport)
-int FfiGetRecords (FFIRecord* outRecords, int maxCount)
+int64_t FfiGetRevision ()
 {
     EnterCriticalSection (&G_RecordsLock);
-    int count = min ((int)G_Records.size (), maxCount);
-    for (int i = 0; i < count; i++)
+    int64_t revision = G_Revision;
+    LeaveCriticalSection (&G_RecordsLock);
+    return revision;
+}
+
+// 获取所有记录（瘦身）
+extern "C" __declspec(dllexport)
+int FfiGetRecords (FFISlimRecord* outRecords, int maxCount)
+{
+    EnterCriticalSection (&G_RecordsLock);
+    int count = (int)G_Records.size ();
+    if ( count > maxCount ) count = maxCount;
+    for ( int i = 0; i < count; i++ )
     {
-        const auto& r = G_Records[i];
-        outRecords[i].Id = r.id;
-        outRecords[i].Type = (r.type == CLIP_TEXT) ? 0 : 1;
-
-        string content = WstringToUtf8 (r.content);
-        strncpy (outRecords[i].Content, content.c_str (), 10000);
-        outRecords[i].Content[10000] = '\0';
-
-        string preview = WstringToUtf8 (r.preview);
-        strncpy (outRecords[i].Preview, preview.c_str (), 100);
-        outRecords[i].Preview[100] = '\0';
-
-        string path = WstringToUtf8 (r.filePath);
-        strncpy (outRecords[i].FilePath, path.c_str (), 511);
-        outRecords[i].FilePath[511] = '\0';
-
-        outRecords[i].Timestamp = r.timestamp;
-        outRecords[i].IsPinned = r.isPinned;
+        FillSlimRecord (G_Records[i], &outRecords[i]);
     }
     LeaveCriticalSection (&G_RecordsLock);
     return count;
+}
+
+// 按关键字搜索记录（瘦身）
+extern "C" __declspec(dllexport)
+int FfiSearchRecords (const char* keywordUtf8,
+    FFISlimRecord* outRecords, int maxCount)
+{
+    wstring keyword = ToLowerW (Utf8ToWstring (string (keywordUtf8)));
+    EnterCriticalSection (&G_RecordsLock);
+    int count = 0;
+    for ( const auto& record : G_Records )
+    {
+        if ( count >= maxCount ) break;
+        wstring content = ToLowerW (record.content);
+        if ( content.find (keyword) != wstring::npos )
+        {
+            FillSlimRecord (record, &outRecords[count]);
+            count++;
+        }
+    }
+    LeaveCriticalSection (&G_RecordsLock);
+    return count;
+}
+
+// 获取记录正文（堆分配UTF-8）
+extern "C" __declspec(dllexport)
+char* FfiGetRecordContent (int64_t id)
+{
+    wstring content;
+    EnterCriticalSection (&G_RecordsLock);
+    for ( const auto& record : G_Records )
+    {
+        if ( record.id == id )
+        {
+            content = record.content;
+            break;
+        }
+    }
+    LeaveCriticalSection (&G_RecordsLock);
+    if ( content.empty () ) return NULL;
+    string utf8 = WstringToUtf8 (content);
+    char* result = (char*)malloc (utf8.size () + 1);
+    if ( result == NULL ) return NULL;
+    memcpy (result, utf8.c_str (), utf8.size () + 1);
+    return result;
+}
+
+// 释放堆分配字符串
+extern "C" __declspec(dllexport)
+void FfiFreeString (char* ptr)
+{
+    free (ptr);
 }
 
 // 删除记录
@@ -253,13 +402,15 @@ extern "C" __declspec(dllexport)
 bool FfiDeleteRecord (int64_t id)
 {
     EnterCriticalSection (&G_RecordsLock);
-    for (auto it = G_Records.begin (); it != G_Records.end (); ++it)
+    for ( auto it = G_Records.begin (); it != G_Records.end (); ++it )
     {
-        if (it->id == id)
+        if ( it->id == id )
         {
             G_Storage.DeleteRecordFile (*it);
+            ReleaseDedupKey (it->dedupKey);
             G_Records.erase (it);
-            G_Storage.SaveRecords (G_Records);
+            G_Storage.DeleteRecordById ((int)id);
+            G_Revision++;
             LeaveCriticalSection (&G_RecordsLock);
             return true;
         }
@@ -272,43 +423,50 @@ bool FfiDeleteRecord (int64_t id)
 extern "C" __declspec(dllexport)
 bool FfiTogglePin (int64_t id)
 {
+    bool result = false;
     EnterCriticalSection (&G_RecordsLock);
-    for (auto& r : G_Records)
+    for ( auto& record : G_Records )
     {
-        if (r.id == id)
+        if ( record.id == id )
         {
-            r.isPinned = !r.isPinned;
-            G_Storage.SaveRecords (G_Records);
-            LeaveCriticalSection (&G_RecordsLock);
-            return r.isPinned;
+            record.isPinned = !record.isPinned;
+            G_Storage.UpdateRecordPin ((int)id, record.isPinned);
+            G_Revision++;
+            result = record.isPinned;
+            break;
         }
     }
     LeaveCriticalSection (&G_RecordsLock);
-    return false;
+    return result;
 }
 
 // 批量删除
 extern "C" __declspec(dllexport)
 int FfiBatchDelete (const int64_t* ids, int count)
 {
+    vector<int> deletedIds;
     EnterCriticalSection (&G_RecordsLock);
-    int deleted = 0;
-    for (int i = 0; i < count; i++)
+    for ( int i = 0; i < count; i++ )
     {
-        for (auto it = G_Records.begin (); it != G_Records.end (); ++it)
+        for ( auto it = G_Records.begin (); it != G_Records.end (); ++it )
         {
-            if (it->id == ids[i])
+            if ( it->id == ids[i] )
             {
                 G_Storage.DeleteRecordFile (*it);
+                ReleaseDedupKey (it->dedupKey);
+                deletedIds.push_back ((int)it->id);
                 G_Records.erase (it);
-                deleted++;
                 break;
             }
         }
     }
-    if (deleted > 0) G_Storage.SaveRecords (G_Records);
+    if ( !deletedIds.empty () )
+    {
+        G_Storage.DeleteRecordsByIds (deletedIds);
+        G_Revision++;
+    }
     LeaveCriticalSection (&G_RecordsLock);
-    return deleted;
+    return (int)deletedIds.size ();
 }
 
 // 清空所有记录
@@ -316,13 +474,31 @@ extern "C" __declspec(dllexport)
 void FfiClearAll ()
 {
     EnterCriticalSection (&G_RecordsLock);
-    for (auto& r : G_Records)
+    for ( auto& record : G_Records )
     {
-        G_Storage.DeleteRecordFile (r);
+        G_Storage.DeleteRecordFile (record);
     }
     G_Records.clear ();
-    G_Storage.SaveRecords (G_Records);
+    G_DedupKeys.clear ();
+    G_Storage.ClearAllRows ();
+    G_Revision++;
     LeaveCriticalSection (&G_RecordsLock);
+}
+
+// 按上限裁剪记录（需持有锁）
+static void TrimToMaxRecords ()
+{
+    vector<ClipRecord> evicted = CleanupRecords (G_Records, G_MaxRecords);
+    for ( auto& item : evicted )
+    {
+        ReleaseDedupKey (item.dedupKey);
+        G_Storage.DeleteRecordFile (item);
+        G_Storage.DeleteRecordById (item.id);
+    }
+    if ( !evicted.empty () )
+    {
+        G_Revision++;
+    }
 }
 
 // 获取设置
@@ -347,6 +523,10 @@ void FfiSaveSettings (const FFISettings* settings)
     G_Storage.SaveSettings (settings->RetentionDays, settings->MaxRecords);
     G_Storage.SaveAutoStartSetting (settings->AutoStart);
     G_Storage.SaveMinimizeToTraySetting (settings->MinimizeToTray);
-    G_ClipManager.SetMaxRecords (settings->MaxRecords);
+    EnterCriticalSection (&G_RecordsLock);
+    G_MaxRecords = settings->MaxRecords;
+    // 上限调低时立即生效
+    TrimToMaxRecords ();
+    LeaveCriticalSection (&G_RecordsLock);
     Storage::SetAutoStart (settings->AutoStart);
 }

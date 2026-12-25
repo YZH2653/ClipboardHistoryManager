@@ -6,6 +6,8 @@
 *.pdb
 *.ilk
 *.out
+tests/test_runner
+tests/smoke_source.png
 
 # 输出文件夹
 output/

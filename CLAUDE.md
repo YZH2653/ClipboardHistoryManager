@@ -44,18 +44,20 @@ ClipboardHistoryManager/
 │   │   ├── build.rs         # 自动编译 C++（cc crate）
 │   │   └── tauri.conf.json  # Tauri 配置
 │   └── package.json         # Node.js 依赖
-├── ffi_bridge.cpp           # FFI 桥接层（线程安全）
-├── ClipboardManager.h/cpp   # 剪贴板监听和内容捕获
-├── Storage.h/cpp            # SQLite 存储管理
+├── ffi_bridge.cpp           # FFI 桥接层（单一数据源 G_Records）
+├── ClipboardManager.h/cpp   # 剪贴板解析（无状态解析器）
+├── Storage.h/cpp            # SQLite 增量读写 + schema 迁移
+├── RecordUtils.h/cpp        # 纯函数（ID/清理/截断/DIB解析）
+├── Logger.h/cpp             # 滚动文件日志
 ├── sqlite3.h/c              # SQLite 引擎
 ├── json.hpp                 # nlohmann JSON
-├── clips/                   # 运行时数据（gitignore）
-│   ├── history.db           # SQLite 数据库
-│   └── images/              # 图片存储
+├── tests/                   # 单元测试（run_tests.sh）
 ├── docs/                    # 项目文档
 ├── versions/                # 版本历史
 └── devlogs/                 # 开发日志
 ```
+
+> 运行时数据在 `%LOCALAPPDATA%\ClipboardHistoryManager\clips\`（history.db、images/、logs/），不再放在安装目录。
 
 ## 架构说明
 
@@ -64,14 +66,14 @@ React 前端 → Tauri invoke → Rust commands.rs → ffi.rs → C++ ffi_bridge
 ```
 
 ### 数据流
-1. 剪贴板变化 → `WM_CLIPBOARDUPDATE` → C++ 监听线程捕获 → 保存到 SQLite
-2. 前端每 2 秒轮询 → Rust FFI → 读取记录 → 更新 UI
-3. 用户操作（删除/置顶）→ Rust FFI → C++ 修改 → 保存到 SQLite
+1. 剪贴板变化 → `WM_CLIPBOARDUPDATE` → C++ 解析线程捕获 → 增量写入 SQLite（单条 INSERT）
+2. 前端每 2 秒查询修订号（8 字节）→ 有变化才拉取瘦身列表 → 更新 UI
+3. 用户操作（删除/置顶）→ Rust FFI → C++ 内存+DB 增量修改（UPDATE/DELETE）
 
 ### 线程安全
-- C++ 使用 `CRITICAL_SECTION` 保护 `G_Records`
-- 剪贴板监听线程和主线程互斥访问共享数据
-- 监听回调先检查去重再捕获，防止复制按钮触发重复记录
+- C++ 使用 `CRITICAL_SECTION` 保护 `G_Records`（唯一数据源）
+- 图像解码、PNG 落盘、剪贴板读取在锁外完成，锁内只做内存操作与单条DB写
+- 去重通过内容哈希集合（`G_DedupKeys`），防止复制按钮触发重复记录
 
 ## 开发命令
 

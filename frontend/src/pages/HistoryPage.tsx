@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
     Input,
     List,
@@ -24,7 +24,9 @@ import {
 } from "@ant-design/icons";
 import type { ClipRecord } from "../types";
 import {
+    getRevision,
     getRecords,
+    searchRecords,
     getRecordContent,
     deleteRecord,
     togglePin,
@@ -34,15 +36,20 @@ import {
 function HistoryPage() {
     const [searchText, setSearchText] = useState("");
     const [records, setRecords] = useState<ClipRecord[]>([]);
+    const [textMatches, setTextMatches] = useState<ClipRecord[] | null>(null);
     const [selectedIds, setSelectedIds] = useState<number[]>([]);
     const [isSelectMode, setIsSelectMode] = useState(false);
     const [loading, setLoading] = useState(true);
+    const revisionRef = useRef(-1);
 
     // 加载记录
     const loadRecords = useCallback(async () => {
         try {
             setLoading(true);
+            // 先取修订号再取列表，避免漏掉并发变更
+            const revision = await getRevision();
             const data = await getRecords();
+            revisionRef.current = revision;
             setRecords(data);
         } catch (error) {
             console.error("加载记录失败:", error);
@@ -54,10 +61,44 @@ function HistoryPage() {
 
     useEffect(() => {
         loadRecords();
-        // 每2秒自动刷新，检测新剪贴板记录
-        const timer = setInterval(loadRecords, 2000);
+        // 每2秒检查修订号，有变化才拉取列表
+        const timer = setInterval(async () => {
+            try {
+                const revision = await getRevision();
+                if (revision !== revisionRef.current) {
+                    loadRecords();
+                }
+            } catch {
+                // 忽略单次失败
+            }
+        }, 2000);
         return () => clearInterval(timer);
     }, [loadRecords]);
+
+    // 搜索文本（后端匹配正文），记录变化时重新搜索
+    useEffect(() => {
+        if (!searchText) {
+            setTextMatches(null);
+            return;
+        }
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            try {
+                const matches = await searchRecords(searchText);
+                if (!cancelled) {
+                    setTextMatches(matches);
+                }
+            } catch {
+                if (!cancelled) {
+                    setTextMatches([]);
+                }
+            }
+        }, 300);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [searchText, records]);
 
     // 检查时间是否匹配搜索文本
     const matchTimeFilter = (timestamp: string, searchText: string): boolean => {
@@ -100,16 +141,28 @@ function HistoryPage() {
 
     // 过滤和排序记录
     const filteredRecords = useMemo(() => {
-        let result = records;
+        let result: ClipRecord[];
 
-        // 搜索过滤（文字 + 时间）
-        if (searchText) {
-            const lowerSearch = searchText.toLowerCase();
-            result = result.filter((record) => {
-                const textMatch = record.content.toLowerCase().includes(lowerSearch);
-                const timeMatch = matchTimeFilter(record.timestamp, searchText);
-                return textMatch || timeMatch;
-            });
+        // 搜索过滤：时间在前端匹配，正文由后端搜索，取并集
+        if (!searchText) {
+            result = records;
+        } else {
+            const merged = new Map<number, ClipRecord>();
+            const liveById = new Map(records.map((r) => [r.id, r]));
+            // 正文命中：只保留仍存在的记录，用最新状态
+            for (const match of textMatches ?? []) {
+                const live = liveById.get(match.id);
+                if (live) {
+                    merged.set(live.id, live);
+                }
+            }
+            // 时间命中
+            for (const record of records) {
+                if (matchTimeFilter(record.timestamp, searchText)) {
+                    merged.set(record.id, record);
+                }
+            }
+            result = [...merged.values()];
         }
 
         // 排序：置顶优先，然后按时间倒序
@@ -119,7 +172,7 @@ function HistoryPage() {
             }
             return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
         });
-    }, [records, searchText]);
+    }, [records, searchText, textMatches]);
 
     // 格式化时间
     const formatTime = (timestamp: string) => {
@@ -150,13 +203,7 @@ function HistoryPage() {
             await navigator.clipboard.writeText(content);
             message.success("已复制到剪贴板");
         } catch (error) {
-            // 降级：直接使用记录中的内容
-            try {
-                await navigator.clipboard.writeText(record.content);
-                message.success("已复制到剪贴板");
-            } catch {
-                message.error("复制失败");
-            }
+            message.error("复制失败");
         }
     };
 
@@ -338,11 +385,7 @@ function HistoryPage() {
                                                         </span>
                                                     </Space>
                                                 ) : (
-                                                    <>
-                                                        {record.content.length > 150
-                                                            ? record.content.substring(0, 150) + "..."
-                                                            : record.content}
-                                                    </>
+                                                    <>{record.preview}</>
                                                 )}
                                             </div>
                                             <Space>
